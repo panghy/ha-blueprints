@@ -249,6 +249,53 @@ blueprint:
           max: 30.0
           step: 0.1
           unit_of_measurement: "°C"
+    outdoor_sensor:
+      name: Outdoor Temperature Sensor (optional)
+      description: >-
+        Outdoor gate for the FORWARD (stuck-on) branch only. In cool weather
+        a room rests well below its setpoint on its own, which gates 1-3
+        cannot tell from a stuck-on AC: in Cooling, the master bedroom at
+        19-21°C under the 26.5 daytime standby target, and the four
+        alerts of 25-30 Nov 2026, all at 19-22.4°C outside. Wired, a Cooling
+        forward alert needs the outdoor temperature at or above
+        cooling_min_outdoor, and a Heating forward alert needs it at or
+        below heating_max_outdoor. Empty leaves the gate open (previous
+        behavior). An unknown/non-numeric reading keeps the gate closed for
+        its first 30 min (brief source reloads) and opens it after that, so a
+        dead sensor cannot hide a stuck-on AC for good. The reverse branch is never gated: a cool day does not
+        make a commanded-on AC look idle.
+      default: ""
+      selector:
+        text:
+    cooling_min_outdoor:
+      name: Cooling Minimum Outdoor Temperature
+      description: >-
+        With outdoor_sensor wired, Cooling forward alerts only at or above
+        this outdoor temperature (°C). Clement, 30 Nov 2026: 24.
+      default: 24.0
+      selector:
+        number:
+          min: 15.0
+          max: 30.0
+          step: 0.5
+          unit_of_measurement: "°C"
+    heating_max_outdoor:
+      name: Heating Maximum Outdoor Temperature
+      description: >-
+        With outdoor_sensor wired, Heating forward alerts only at or below
+        this outdoor temperature (°C). Default 25 = effectively off: the
+        heating forward branch already needs the room at or above
+        stuck_on_heating_floor (26.0, above the natural 24.9 peak), which
+        mild weather doesn't explain, and HK winter afternoons are often
+        18-22 outside, where a lower value would hide a real stuck heater.
+        Revisit after the first heating weeks (review of #31).
+      default: 25.0
+      selector:
+        number:
+          min: 10.0
+          max: 25.0
+          step: 0.5
+          unit_of_measurement: "°C"
     temp_trend:
       name: Temperature Rising Trend Sensor
       description: >-
@@ -568,6 +615,15 @@ variables:
   stuck_on_ceiling: !input stuck_on_ceiling
   stuck_on_heating_floor: !input stuck_on_heating_floor
   hvac_mode_id: !input hvac_mode_select
+  outdoor_input: !input outdoor_sensor
+  outdoor_id: "{{ outdoor_input | trim }}"
+  # A brief source reload (sensor.outdoor_temperature went unknown for 10 min
+  # four times in 20-30 Nov) keeps the gate closed; only a reading unreadable
+  # for longer than this opens it again (a dead sensor must not hide a
+  # stuck-on AC for good). Review of #31.
+  outdoor_stale_seconds: 1800
+  cooling_min_outdoor: !input cooling_min_outdoor
+  heating_max_outdoor: !input heating_max_outdoor
   # The only switch between directions. Every gate and message below keeps
   # its original Cooling text in the non-heating branch, so Cooling renders
   # exactly as before; modes other than Cooling/Heating never pass the
@@ -712,6 +768,16 @@ conditions:
             value_template: >-
               {{ current_temp >= stuck_on_heating_floor
               if heating else current_temp <= stuck_on_ceiling }}
+          # ...AND (outdoor gate, if wired) the weather is warm enough in
+          # Cooling / cool enough in Heating that the room cannot be resting
+          # there on its own. Unwired or unreadable: open, as before.
+          - condition: template
+            value_template: >-
+              {% set o = states(outdoor_id) if outdoor_id else '' %}
+              {% if not is_number(o) %}{{ not outdoor_id or states[outdoor_id] is none
+              or (now() - states[outdoor_id].last_changed).total_seconds() > outdoor_stale_seconds
+              }}{% elif heating %}{{ o | float <= heating_max_outdoor | float
+              }}{% else %}{{ o | float >= cooling_min_outdoor | float }}{% endif %}
           # ...AND the temperature is not rising. A stuck-on AC holds the room
           # flat or falling; a merely-cool room in August drifts upward. Trend
           # sensor unknown/unavailable suppresses the alert (fail-quiet: real

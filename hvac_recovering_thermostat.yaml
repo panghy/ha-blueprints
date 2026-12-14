@@ -51,6 +51,7 @@ blueprint:
     "not heating" (an acknowledged ON that leaves the room colder) replaces
     "not cooling", and reconciliation adopts ON from warming while believed
     OFF and OFF from cooling while believed ON. Vent evidence is Cooling-only.
+    A per-room pause_flag (optional) makes that one room behave as Off.
     In Off nothing is pressed and no temperature evidence changes the estimate
     (natural winter cooling would otherwise flip an OFF belief to ON); only
     press acknowledgements still book. The journal records the mode its
@@ -238,6 +239,20 @@ blueprint:
       selector:
         entity:
           domain: input_boolean
+    pause_flag:
+      name: Room Pause Flag (optional)
+      description: >-
+        An input_boolean that pauses this room only. While it is on, the room
+        behaves exactly as if the house mode were Off: nothing is pressed and
+        no temperature evidence changes the estimate (natural cooling in mild
+        weather would otherwise look like the AC working, and an OFF press
+        would then turn a stopped AC on). When it turns off, the next run
+        sees a mode change, re-baselines and resumes normally. Pause a room
+        only while its AC is believed off; a paused room never presses OFF.
+        Picked up by the 30-second re-evaluation. Empty: never paused.
+      default: ""
+      selector:
+        text:
     alert_notify_service:
       name: Existing standard notification service
       description: Compatibility input; this controller sends no lockout notices. Temperature/drift alerts stay separate.
@@ -260,6 +275,7 @@ variables:
   cooldown_id: !input cooldown_timer
   off_cooldown_id: !input off_cooldown_timer
   mode_id: !input hvac_mode_select
+  pause_input: !input pause_flag
   switch_id: !input gateway_switch
   status_id: !input gateway_status
   transport: !input command_transport
@@ -344,7 +360,10 @@ actions:
       # Direction of every temperature rule: 1 cools (also in Off), -1 heats.
       # Each rule compares sign × temperature, so Heating mirrors Cooling
       # around the target and Cooling renders exactly as before.
-      mode: "{{ states(mode_id) }}"
+      # A paused room (pause_flag on) runs exactly as the house's Off mode.
+      paused: >-
+        {{ (pause_input | trim) != '' and is_state(pause_input | trim, 'on') }}
+      mode: "{{ 'Off' if paused else states(mode_id) }}"
       sign: "{{ -1 if mode == 'Heating' else 1 }}"
       # In Off nothing runs, so temperature drift says nothing about the AC:
       # every temperature-derived estimate is frozen until the mode changes.
@@ -765,7 +784,9 @@ actions:
          and j.get('generation') == generation and states(lifecycle_id) == generation
          and is_state(controller_id, 'on')
          and as_timestamp(states[controller_id].last_changed) == activation
-         and is_state(mode_id, mode) and ((transport == 'xiaomi_ble' and is_state(status_id, '01'))
+         and is_state(mode_id, mode)
+         and not ((pause_input | trim) != '' and is_state(pause_input | trim, 'on'))
+         and ((transport == 'xiaomi_ble' and is_state(status_id, '01'))
            or (transport == 'zha_click' and is_state(fingerbot_mode_id, 'CLICK')))
          and states(switch_id) in ['on', 'off']
          and is_state(cooldown_id, 'active') and is_state(off_cooldown_id, 'active')

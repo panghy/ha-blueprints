@@ -77,3 +77,39 @@ async def test_a_paused_room_believed_on_presses_nothing(rig):
     await install(rig, "on")
     await report(rig, 19.0, 18.5)                         # below target: would be OFF in Cooling
     assert rig.presses == []
+
+
+async def test_pause_and_unpause_both_rebaseline_the_journal(rig):
+    await install(rig, "off", paused=False)
+    await report(rig, 21.2)
+    assert "m" not in rig.record and rig.presses == []
+    rig.hass.states.async_set(PAUSE, "on", {})
+    await report(rig, 20.6)
+    assert rig.record["m"] == "Off" and rig.record["t"] == 20.6
+    await report(rig, 19.4, 19.0)                         # natural cooling while paused: not evidence
+    assert rig.record["t"] == 20.6 and belief(rig) == "off"
+    rig.hass.states.async_set(PAUSE, "off", {})
+    await report(rig, 21.0)
+    assert rig.record["m"] == "Cooling" and rig.record["t"] == 21.0
+    assert rig.presses == [] and belief(rig) == "off"
+
+
+async def test_pause_also_holds_a_heating_room(rig):
+    await rig.call("input_select", "set_options",
+                   {"entity_id": "input_select.mode", "options": ["Cooling", "Heating", "Off"]})
+    await rig.call("input_select", "select_option", {"entity_id": "input_select.mode", "option": "Heating"})
+    await install(rig, "off", target=23)
+    await report(rig, 21.5, 21.0)                         # well below the heating ON line (22.6)
+    assert rig.presses == []
+    rig.hass.states.async_set(PAUSE, "off", {})
+    await report(rig, 21.0)
+    assert len(rig.presses) == 1 and rig.record["m"] == "Heating"
+
+
+async def test_unpaused_room_believed_on_turns_off_normally(rig):
+    await install(rig, "on")
+    await report(rig, 19.0)
+    assert rig.presses == []
+    rig.hass.states.async_set(PAUSE, "off", {})
+    await report(rig, 19.0, 19.0)
+    assert len(rig.presses) == 1 and rig.record["expected"] == "off"

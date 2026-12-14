@@ -784,7 +784,9 @@ actions:
          and j.get('generation') == generation and states(lifecycle_id) == generation
          and is_state(controller_id, 'on')
          and as_timestamp(states[controller_id].last_changed) == activation
-         and is_state(mode_id, mode) and ((transport == 'xiaomi_ble' and is_state(status_id, '01'))
+         and is_state(mode_id, mode)
+         and not ((pause_input | trim) != '' and is_state(pause_input | trim, 'on'))
+         and ((transport == 'xiaomi_ble' and is_state(status_id, '01'))
            or (transport == 'zha_click' and is_state(fingerbot_mode_id, 'CLICK')))
          and states(switch_id) in ['on', 'off']
          and is_state(cooldown_id, 'active') and is_state(off_cooldown_id, 'active')
